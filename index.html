@@ -232,6 +232,9 @@
       border-radius: 12px;
       background: transparent;
       touch-action: manipulation;
+      -webkit-touch-callout: none;
+      -webkit-user-select: none;
+      user-select: none;
       -webkit-tap-highlight-color: transparent;
     }
     .viper-trigger:focus-visible { outline-offset: -4px; }
@@ -541,7 +544,10 @@
       }
     }
 
+    let suppressTouchClick = false;
     viperTrigger.addEventListener("click", (event) => {
+      // A hold or a swipe may still generate a click. Keep keyboard activation.
+      if (suppressTouchClick && event.detail !== 0) return;
       if (contactCard.hidden) {
         contactOpeningClick = event.detail > 0 ? event : undefined;
         setContactCardOpen(true);
@@ -834,7 +840,7 @@
     }
 
     function setFacingForward(value) {
-      facingForward = value && canHover.matches;
+      facingForward = value;
       if (reducedMotion.matches) {
         turnProgress = Number(facingForward);
         frontArt.hidden = !facingForward;
@@ -844,10 +850,74 @@
       }
     }
 
-    viperTrigger.addEventListener("pointerenter", (event) => setFacingForward(event.pointerType === "mouse"));
-    viperTrigger.addEventListener("pointerleave", () => setFacingForward(false));
+    let viperTouch;
+    let returnTimer;
+    let mouseOverViper = false;
+
+    function cancelViperTouch() {
+      if (viperTouch) suppressTouchClick = true;
+      viperTouch = undefined;
+      window.clearTimeout(returnTimer);
+      returnTimer = undefined;
+      setFacingForward(mouseOverViper);
+    }
+
+    viperTrigger.addEventListener("pointerenter", (event) => {
+      if (event.pointerType !== "mouse" || !canHover.matches) return;
+      mouseOverViper = true;
+      setFacingForward(true);
+    });
+    viperTrigger.addEventListener("pointerleave", (event) => {
+      // Touch pointers leave automatically on release, before the return delay.
+      if (event.pointerType !== "mouse") return;
+      mouseOverViper = false;
+      if (!viperTouch && !returnTimer) setFacingForward(false);
+    });
     canHover.addEventListener("change", () => {
-      if (!canHover.matches) setFacingForward(false);
+      if (!canHover.matches) {
+        mouseOverViper = false;
+        if (!viperTouch && !returnTimer) setFacingForward(false);
+      }
+    });
+
+    viperTrigger.addEventListener("pointerdown", (event) => {
+      if (!event.isPrimary) return;
+      suppressTouchClick = false;
+      if (event.pointerType !== "touch") return;
+      window.clearTimeout(returnTimer);
+      returnTimer = undefined;
+      viperTouch = event;
+      setFacingForward(true);
+    });
+
+    function movedBeyondTap(event) {
+      return Math.hypot(event.clientX - viperTouch.clientX,
+                        event.clientY - viperTouch.clientY) > 12;
+    }
+
+    viperTrigger.addEventListener("pointermove", (event) => {
+      if (event.pointerId === viperTouch?.pointerId && movedBeyondTap(event)) {
+        cancelViperTouch();
+      }
+    });
+    viperTrigger.addEventListener("pointerup", (event) => {
+      if (event.pointerId !== viperTouch?.pointerId) return;
+      if (movedBeyondTap(event)) return cancelViperTouch();
+      suppressTouchClick = event.timeStamp - viperTouch.timeStamp >= 500;
+      viperTouch = undefined;
+      returnTimer = window.setTimeout(() => {
+        returnTimer = undefined;
+        setFacingForward(mouseOverViper);
+      }, 1500);
+    });
+    for (const type of ["pointercancel", "lostpointercapture"]) {
+      viperTrigger.addEventListener(type, (event) => {
+        if (event.pointerId === viperTouch?.pointerId) cancelViperTouch();
+      });
+    }
+    window.addEventListener("blur", () => {
+      mouseOverViper = false;
+      cancelViperTouch();
     });
 
     function createHeadTurnRenderer() {
